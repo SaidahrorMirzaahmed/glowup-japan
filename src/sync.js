@@ -19,6 +19,9 @@ let posts = new Map()
 const retry = new Set() // ids whose request failed
 const tries = new Map() // id -> attempts to learn the sender's name
 const MAX_UNRESOLVED_RETRIES = 60
+// Telegram sometimes answers "not found", or leaves out the text, for a post that is still there.
+// So a loss counts only when every check over this many minutes agrees.
+const CONFIRM_MINUTES = 10
 let cursor = 0
 let tick = 0
 let published = false
@@ -73,13 +76,33 @@ async function getAll(ids) {
   return { found, missing }
 }
 
-export async function store(post) {
+/** True once a post has looked lost for long enough. Until then the known version stays. */
+function confirmedLoss(old, now = Date.now()) {
+  old.doubt ??= new Date(now).toISOString()
+  return now - new Date(old.doubt) >= CONFIRM_MINUTES * 60000
+}
+
+/** Handle "not found" answers; returns how many posts were really deleted. */
+export function drop(ids, now) {
+  let n = 0
+  for (const id of ids) {
+    const old = posts.get(id)
+    if (old && confirmedLoss(old, now)) n += posts.delete(id)
+  }
+  return n
+}
+
+export const known = (id) => posts.get(id)
+
+export async function store(post, now) {
   const old = posts.get(post.id)
   if (post.unresolved && old && !old.unresolved) {
     const { unresolved, ...rest } = post
     post = { ...rest, author: old.author }
   }
   post = withoutMembers(post)
+  const lost = old && old.author === post.author && ((old.text && !post.text) || post.photos.length < old.photos.length)
+  if (lost && !confirmedLoss(old, now)) return false
   posts.set(post.id, post)
   if (old && signature(old) === signature(post)) return false
   // Same message number but a different picture: drop the old file so it is downloaded again.
@@ -116,8 +139,7 @@ async function recheck() {
     // Group turned private or Telegram changed something: keep the catalogue as it is.
     throw new Error(`${missing.length} of ${batch.length} posts vanished at once, deletions ignored`)
   }
-  for (const id of missing) changed += posts.delete(id)
-  return changed
+  return changed + drop(missing)
 }
 
 async function downloadPhotos(products) {
@@ -158,10 +180,12 @@ export async function syncOnce() {
   let changed = 0
   const first = posts.size === 0
   await fetchPost(1) // is Telegram reachable at all? Throws within seconds during an outage
-  const again = [...retry].slice(0, 100)
-  for (const p of posts.values()) if (p.unresolved && again.length < 100 && !retry.has(p.id) && (tries.get(p.id) ?? 0) < MAX_UNRESOLVED_RETRIES) again.push(p.id)
+  const again = [...new Set([...[...posts.values()].filter((p) => p.doubt).map((p) => p.id), ...retry])].slice(0, 100)
+  for (const p of posts.values()) if (p.unresolved && again.length < 100 && !again.includes(p.id) && (tries.get(p.id) ?? 0) < MAX_UNRESOLVED_RETRIES) again.push(p.id)
   if (again.length) {
-    for (const p of (await getAll(again)).found) {
+    const { found, missing } = await getAll(again)
+    changed += drop(missing)
+    for (const p of found) {
       if (p.unresolved) tries.set(p.id, (tries.get(p.id) ?? 0) + 1)
       else tries.delete(p.id)
       changed += await store(p)
