@@ -40,7 +40,8 @@ A post becomes a product when the seller or the group itself writes it, it has a
 
 ## Hosting
 
-GitHub Actions runs `.github/workflows/site.yml` every 5 minutes (GitHub may start it late): it reads new posts,
+A Cloudflare Worker, `glowup-japan-timer` (code in `timer/worker.js`, cron `*/5 * * * *`, secret `GITHUB_TOKEN`), starts
+`.github/workflows/site.yml` every 5 minutes, because GitHub's own schedule is unreliable. The workflow reads new posts,
 and if anything changed it builds `dist/`, deploys it to Cloudflare Pages and saves the new posts and photos in `data/`.
 GitHub Pages is not used because its terms do not allow shops.
 

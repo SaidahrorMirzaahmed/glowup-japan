@@ -6,12 +6,20 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      timer: # set by timer/worker.js, the Cloudflare timer
+        description: Deploy only if there is something new
+        type: boolean
+        default: false
 
 permissions:
   contents: write # saves new posts and photos to data/
 
 concurrency:
   group: site
+
+env:
+  QUIET: ${{ github.event_name == 'schedule' || inputs.timer == true }} # automatic check: deploy only news
 
 jobs:
   update:
@@ -23,7 +31,7 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 24
-      - if: github.event_name != 'schedule'
+      - if: env.QUIET != 'true'
         run: npm test
       - name: Read new Telegram posts
         run: npm run sync
@@ -31,7 +39,7 @@ jobs:
         id: diff
         run: |
           git add data
-          if [ "${{ github.event_name }}" = schedule ] && git diff --cached --quiet; then echo "deploy=no"; else echo "deploy=yes"; fi >> "$GITHUB_OUTPUT"
+          if [ "$QUIET" = true ] && git diff --cached --quiet; then echo "deploy=no"; else echo "deploy=yes"; fi >> "$GITHUB_OUTPUT"
       - if: steps.diff.outputs.deploy == 'yes'
         run: npm run build
         env:
