@@ -2,7 +2,7 @@ name: Update site
 
 on:
   schedule:
-    - cron: '2-59/5 * * * *' # every 5 minutes, off the busy full hour; GitHub may run it late
+    - cron: '3-58/5 * * * *' # every 5 minutes, off the busy full hour; GitHub may run it late
   push:
     branches: [main]
   workflow_dispatch:
@@ -19,8 +19,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 24
       - if: github.event_name != 'schedule'
