@@ -1,0 +1,53 @@
+name: Update site
+
+on:
+  schedule:
+    - cron: '2-59/5 * * * *' # every 5 minutes, off the busy full hour; GitHub may run it late
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write # saves new posts and photos to data/
+
+concurrency:
+  group: site
+
+jobs:
+  update:
+    if: vars.SITE_URL != '' # idle until the domain is configured
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - if: github.event_name != 'schedule'
+        run: npm test
+      - name: Read new Telegram posts
+        run: npm run sync
+      - name: Anything new?
+        id: diff
+        run: |
+          git add data
+          if [ "${{ github.event_name }}" = schedule ] && git diff --cached --quiet; then echo "deploy=no"; else echo "deploy=yes"; fi >> "$GITHUB_OUTPUT"
+      - if: steps.diff.outputs.deploy == 'yes'
+        run: npm run build
+        env:
+          SITE_URL: ${{ vars.SITE_URL }}
+      - name: Deploy
+        if: steps.diff.outputs.deploy == 'yes'
+        run: npx --yes wrangler@4 pages deploy dist --project-name=glowup-japan --branch=main --commit-dirty=true
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      # Last on purpose: if the deploy fails, the next run sees the same news and tries again.
+      - name: Save data
+        run: |
+          git diff --cached --quiet && exit 0
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -qm "New Telegram posts"
+          git pull -q --rebase
+          git push -q
